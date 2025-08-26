@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verifying…</title>
+  <!--
+    ⚠️ SECURITY HEADERS (set these at the server, not in HTML):
+      - Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+      - Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self';
+      - X-Content-Type-Options: nosniff
+      - X-Frame-Options: DENY (or use CSP frame-ancestors)
+      - Referrer-Policy: no-referrer
+    These make the site “encrypted in transit” (HTTPS) and harder to tamper with.
+  -->
+  <style>
+    :root { color-scheme: light dark; }
+    html, body { height: 100%; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+    .wrap { min-height: 100%; display:flex; align-items:center; justify-content:center; background: conic-gradient(from 180deg at 50% 50%, #f6f7f8 0deg, #eef1f6 160deg, #f6f7f8 360deg); }
+    .card { width: 96%; max-width: 520px; background: rgba(255,255,255,0.75); backdrop-filter: blur(8px); border-radius: 20px; padding: 24px; box-shadow: 0 8px 28px rgba(0,0,0,0.12); }
+    .title { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+    .sub { color: #444; font-size: 14px; margin: 0 0 16px; }
+    .hint { font-size: 12px; color: #666; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:.5rem; border: 0; background: #111; color:#fff; padding: 10px 14px; border-radius: 12px; cursor: pointer; font-weight: 600; }
+    .btn:disabled { opacity: .6; cursor: not-allowed; }
+    .spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display:inline-block; animation: spin 600ms linear infinite; }
+    @keyframes spin{ to{ transform:rotate(1turn); } }
+    /* Honeypots are intentionally hidden from human users */
+    .hp { position: absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+    a.hp-link { position:absolute; top:-10000px; left:-10000px; width:1px; height:1px; overflow:hidden; }
+  </style>
+  
+  <!-- A per-request key should be injected by your server (template or edge function). Replace `changeme` at deploy time. -->
+  <meta id="k" data-key="changeme" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" role="status" aria-live="polite">
+      <h1 class="title">Verifying your browser…</h1>
+      <p class="sub">This quick check helps us keep bots out. You’ll continue automatically.</p>
+      <button id="go" class="btn" disabled><span class="spinner" aria-hidden="true"></span> Checking…</button>
+      <p class="hint" id="hint">If you’re not redirected, click Continue once it appears.</p>
+    </div>
+  </div>
+
+  <!-- ————— Cookie Consent Honeypot —————
+       Real users never see or submit this. Bots that auto-fill/submit forms will trigger it. -->
+  <form id="cookieConsentHoneypot" class="hp" action="/honeypot" method="POST">
+    <label>Accept Cookies
+      <input type="text" name="acceptCookies" value="">
+    </label>
+    <button type="submit">Accept Cookies</button>
+  </form>
+
+  <!-- Hidden field honeypot inside a decoy form -->
+  <form id="newsletter" class="hp" action="/honeypot" method="POST">
+    <input type="email" name="email" placeholder="Email">
+    <input type="text" name="email_confirm" value=""> <!-- should remain empty -->
+    <button type="submit">Subscribe</button>
+  </form>
+
+  <!-- Decoy link: compliant crawlers ignore because it’s hidden; naive crawlers will click/fetch it. -->
+  <a href="/trap" class="hp-link" rel="nofollow noreferrer noopener" id="trapLink">trap</a>
+
+  <script>
+  (function(){
+    // ————————————————————————————————————————————————————————————————
+    // "Encrypted" (obfuscated) config: a tiny XOR over Base64. Replace at build time.
+    // This is NOT strong crypto; it’s to slow down basic reverse engineering.
+    // For true secrecy, keep logic server-side and only issue a short-lived token to the client.
+    // ————————————————————————————————————————————————————————————————
+    const b64 = (s) => atob(s);
+    const toBytes = (s) => new TextEncoder().encode(s);
+    const fromBytes = (u8) => new TextDecoder().decode(u8);
+    function xorBytes(data, key){
+      const out = new Uint8Array(data.length);
+      for(let i=0;i<data.length;i++) out[i] = data[i] ^ key[i % key.length];
+      return out;
+    }
+
+    // Encrypted blob holds JSON like: { redirect:"https://www.google.com", endpoints:{ honeypot:"/honeypot", trap:"/trap" } }
+    // To regenerate: JSON.stringify(obj) -> encode to UTF-8 -> XOR with key -> Base64
+    const ENC_BLOB = "GhoaGw0MHRg2GQk5K1U3IhMECQ8dHAgkH0sZCgkSGh8cPwYbBB4qKj0bGxQaKCYqB1lAGzZcJg8jXW4YB1ZtI2I9aXh9Z2sVNQxAVQk7NDgkJg8zMwwkJD8bJj8fJQ8kPyY7JR8jLCAyJSojLCZ8Y3s=";
+
+    function getKey(){
+      const meta = document.getElementById('k');
+      const keyRaw = (meta && meta.getAttribute('data-key')) || 'changeme';
+      return toBytes(keyRaw);
+    }
+
+    function decryptConfig(){
+      try{
+        const bytes = Uint8Array.from(b64(ENC_BLOB), c => c.charCodeAt(0));
+        const key = getKey();
+        const plain = xorBytes(bytes, key);
+        const json = fromBytes(plain).trim();
+        return JSON.parse(json);
+      }catch(e){
+        // If decryption fails, hard-fail safely.
+        return { redirect: 'about:blank', endpoints: { honeypot:'/honeypot', trap:'/trap' } };
+      }
+    }
+
+    const CFG = decryptConfig();
+
+    // ————————————————————————————————————————————————————————————————
+    // Bot heuristics (client-side) — soft signals only —
+    // ————————————————————————————————————————————————————————————————
+    const signals = {
+      start: performance.now(),
+      interacted: false,
+      visibilityOK: document.visibilityState === 'visible',
+      hasPlugins: (navigator.plugins && navigator.plugins.length) ? 1 : 0,
+      hasLanguages: (navigator.languages && navigator.languages.length) ? 1 : 0,
+      webdriver: !!navigator.webdriver,
+      userAgent: navigator.userAgent || '',
+      hardwareConcurrency: navigator.hardwareConcurrency || 0,
+      deviceMemory: navigator.deviceMemory || 0,
+      touchPoints: (navigator.maxTouchPoints || 0),
+      screen: { w: screen.width, h: screen.height, d: (window.devicePixelRatio||1) },
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown'
+    };
+
+    // Headless Chrome often reports unusual WebGL renderer strings
+    function webglRenderer(){
+      try{
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+        if(!gl) return 'none';
+        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+        return debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : 'unknown';
+      }catch{ return 'error'; }
+    }
+
+    // Quick entropy: check timing + small JS quirks
+    function quickEntropyOK(){
+      let evalLenOK = false;
+      try { evalLenOK = (function(){ /* noop */ }).toString().length > 20; } catch(e){}
+      const elapsed = performance.now() - signals.start;
+      const minDelayOK = elapsed > 800; // Require at least ~0.8s on page before redirect
+      return evalLenOK && minDelayOK;
+    }
+
+    // Naive UA denylist (additional protection comes from server/WAF)
+    const UA_BLOCK = [
+      /curl/i, /wget/i, /libwww/i, /python-requests/i, /httpclient/i, /scrapy/i,
+      /go-http-client/i, /java\//i, /httpunit/i, /okhttp/i, /phantomjs/i, /headless/i
+    ];
+
+    function looksLikeBot(){
+      const ua = signals.userAgent;
+      const uaBad = UA_BLOCK.some(rx => rx.test(ua));
+      const renderer = webglRenderer();
+      const headlessGL = /swiftshader|mesa|angle/i.test(renderer) && renderer !== 'unknown';
+      const noInputs = !signals.hasPlugins && !signals.hasLanguages;
+      const webdriver = signals.webdriver;
+      const tinyScreen = (signals.screen.w <= 0 || signals.screen.h <= 0);
+      return uaBad || headlessGL || noInputs || webdriver || tinyScreen;
+    }
+
+    // ————————————————————————————————————————————————————————————————
+    // Honeypot wiring
+    // ————————————————————————————————————————————————————————————————
+    function trip(reason, extra){
+      try {
+        fetch(CFG.endpoints.trap || '/trap', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({ reason, extra, ts: Date.now(), ua: navigator.userAgent })
+        });
+      } catch(e) {}
+    }
+
+    // Any submission to /honeypot trips the bot trap
+    ['cookieConsentHoneypot','newsletter'].forEach(id => {
+      const f = document.getElementById(id);
+      if(!f) return;
+      f.addEventListener('submit', function(ev){
+        trip('honeypot-form-submit', { id });
+      });
+    });
+
+    // Decoy link: if a client clicks/fetches it via JS, trip
+    const trapLink = document.getElementById('trapLink');
+    if (trapLink){
+      trapLink.addEventListener('click', function(){ trip('decoy-link-click'); });
+      // Also, naive crawlers will fetch it regardless; server should record that.
+    }
+
+    // User interaction signal
+    ['pointerdown','keydown','touchstart','visibilitychange'].forEach(evt => {
+      window.addEventListener(evt, () => {
+        if(evt === 'visibilitychange') signals.visibilityOK = (document.visibilityState === 'visible');
+        signals.interacted = true;
+      }, { once:false, passive:true });
+    });
+
+    // ————————————————————————————————————————————————————————————————
+    // Main gate
+    // ————————————————————————————————————————————————————————————————
+    const btn = document.getElementById('go');
+    const hint = document.getElementById('hint');
+
+    function humanGateOK(){
+      const enoughTime = (performance.now() - signals.start) > 1000;
+      const interacted = signals.interacted; // optional: require at least one event
+      return quickEntropyOK() && signals.visibilityOK && enoughTime && !looksLikeBot() && interacted;
+    }
+
+    function allow(){
+      btn.removeAttribute('disabled');
+      btn.textContent = 'Continue';
+      btn.addEventListener('click', () => redirect());
+      // Safety auto-continue after a small delay if user does nothing but passed checks
+      setTimeout(() => { if (humanGateOK()) redirect(); }, 1600);
+    }
+
+    function block(reason){
+      trip('blocked', { reason, renderer: webglRenderer() });
+      btn.setAttribute('disabled','disabled');
+      btn.textContent = 'Blocked';
+      hint.textContent = 'Access denied. If this is a mistake, try a different browser or network.';
+      // Optionally: window.location.replace('/blocked');
+    }
+
+    function redirect(){
+      // Final small delay to confound super-fast bots
+      setTimeout(() => { window.location.replace(CFG.redirect || 'https://www.google.com'); }, 250);
+    }
+
+    // Evaluation loop: give signals time to accumulate
+    const t0 = setInterval(() => {
+      if (humanGateOK()) { clearInterval(t0); allow(); }
+      else if (looksLikeBot() && (performance.now() - signals.start) > 1800) { clearInterval(t0); block('bot-signals'); }
+    }, 120);
+
+    // Absolute timeout: if nothing good happens in 6s, block
+    setTimeout(() => { if(!humanGateOK()) { block('timeout'); } }, 6000);
+
+  })();
+  </script>
+</body>
+</html>
